@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import java.util.Locale
 import kotlinx.coroutines.launch
 
 private val naranjaFitPass = Color(0xFFFF5722)
@@ -103,6 +104,30 @@ private fun filtrarPrecioDecimal(texto: String): String {
     return limpio.substring(0, idx + 1) + limpio.substring(idx + 1).replace(".", "").take(2)
 }
 
+private fun filtrarCoordenadaDecimal(texto: String): String {
+    val limpio = texto.filter { it.isDigit() || it == '.' || it == '-' }
+    val sinSignoExtra = if (limpio.startsWith("-")) {
+        "-" + limpio.drop(1).replace("-", "")
+    } else {
+        limpio.replace("-", "")
+    }
+    val idx = sinSignoExtra.indexOf('.')
+    if (idx == -1) return sinSignoExtra
+    return sinSignoExtra.substring(0, idx + 1) + sinSignoExtra.substring(idx + 1).replace(".", "")
+}
+
+private fun filtrarNombreGimnasio(texto: String): String = texto.filter { ch ->
+    ch.isLetterOrDigit() || ch == ' ' || ch == '.' || ch == '-'
+}
+
+private fun filtrarDireccionGimnasio(texto: String): String = texto.filter { ch ->
+    ch.isLetterOrDigit() || ch == ' ' || ch == '#' || ch == '.' || ch == ',' || ch == '-'
+}
+
+private fun filtrarCiudadGimnasio(texto: String): String = texto.filter { ch ->
+    ch.isLetter() || ch == ' '
+}
+
 private fun esCorreoValido(correo: String): Boolean {
     val limpio = correo.trim()
     if (limpio.isEmpty() || !Patterns.EMAIL_ADDRESS.matcher(limpio).matches()) return false
@@ -126,6 +151,19 @@ fun AdminScreen(
     var cargando by remember { mutableStateOf(true) }
     var cobrandoSocioId by remember { mutableStateOf<Long?>(null) }
     var filtroIdSocioApartado by remember { mutableStateOf("") }
+
+    var gimnasioReporteIdInput by remember { mutableStateOf("1") }
+    var reporteHoy by remember { mutableStateOf<ReporteDiarioGimnasioDto?>(null) }
+    var cargandoReporte by remember { mutableStateOf(false) }
+
+    var nombreGimnasioInput by remember { mutableStateOf("") }
+    var direccionGimnasioInput by remember { mutableStateOf("") }
+    var ciudadGimnasioInput by remember { mutableStateOf("Suchiapa") }
+    var latitudGimnasioInput by remember { mutableStateOf("16.6215427") }
+    var longitudGimnasioInput by remember { mutableStateOf("-93.1047773") }
+    var errorGimnasio by remember { mutableStateOf<String?>(null) }
+    var buscandoUbicacionGym by remember { mutableStateOf(false) }
+    var creandoGimnasio by remember { mutableStateOf(false) }
 
     var nombreProductoInput by remember { mutableStateOf("") }
     var errorNombreProducto by remember { mutableStateOf<String?>(null) }
@@ -155,6 +193,124 @@ fun AdminScreen(
     var errorCorreoAdmin by remember { mutableStateOf<String?>(null) }
     var asignandoAdmin by remember { mutableStateOf(false) }
 
+    fun cargarReporteHoy() {
+        val gymId = gimnasioReporteIdInput.trim().toLongOrNull() ?: 1L
+        scope.launch {
+            cargandoReporte = true
+            try {
+                val resp = RetrofitClient.apiService.obtenerReporteDiarioGimnasio(gymId)
+                reporteHoy = if (resp.isSuccessful && resp.body()?.exito == true) {
+                    resp.body()?.datos
+                } else {
+                    null
+                }
+            } catch (_: Exception) {
+                reporteHoy = null
+            } finally {
+                cargandoReporte = false
+            }
+        }
+    }
+
+    fun buscarCoordenadasGimnasio() {
+        val dir = direccionGimnasioInput.trim().replace(Regex("\\s+"), " ")
+        val ciu = ciudadGimnasioInput.trim().replace(Regex("\\s+"), " ").ifBlank { "Suchiapa" }
+        val consulta = listOf(dir, ciu, "Chiapas, Mexico").filter { it.isNotBlank() }.joinToString(", ")
+
+        if (dir.count { it.isLetter() } < 2 && ciu.count { it.isLetter() } < 3) {
+            errorGimnasio = "Escribe una dirección o ciudad válida para ubicar"
+            return
+        }
+
+        errorGimnasio = null
+        focusManager.clearFocus()
+        scope.launch {
+            buscandoUbicacionGym = true
+            try {
+                val resp = RetrofitClient.apiService.buscarUbicacion(consulta)
+                val mejor = resp.body()?.firstOrNull()
+                val latApi = mejor?.lat?.toDoubleOrNull()
+                val lonApi = mejor?.lon?.toDoubleOrNull()
+
+                if (resp.isSuccessful && latApi != null && lonApi != null) {
+                    latitudGimnasioInput = String.format(Locale.US, "%.7f", latApi)
+                    longitudGimnasioInput = String.format(Locale.US, "%.7f", lonApi)
+                    Toast.makeText(
+                        context,
+                        "Ubicación encontrada: ${mejor.display_name?.take(45) ?: ciu}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    latitudGimnasioInput = "16.6215427"
+                    longitudGimnasioInput = "-93.1047773"
+                    Toast.makeText(context, "Se usaron coordenadas base de $ciu", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Exception) {
+                errorGimnasio = "No se pudo consultar ubicación: ${e.message}"
+            } finally {
+                buscandoUbicacionGym = false
+            }
+        }
+    }
+
+    fun registrarGimnasioNuevo() {
+        val nombre = nombreGimnasioInput.trim().replace(Regex("\\s+"), " ")
+        val direccion = direccionGimnasioInput.trim().replace(Regex("\\s+"), " ")
+        val ciudad = ciudadGimnasioInput.trim().replace(Regex("\\s+"), " ").ifBlank { "Suchiapa" }
+        val lat = latitudGimnasioInput.trim().toDoubleOrNull()
+        val lon = longitudGimnasioInput.trim().toDoubleOrNull()
+
+        if (nombre.count { it.isLetter() } < 3) {
+            errorGimnasio = "El nombre debe tener al menos 3 letras"
+            return
+        }
+        if (direccion.count { it.isLetter() } < 3) {
+            errorGimnasio = "Ingresa una dirección válida (ej. Av. Central #120)"
+            return
+        }
+        if (ciudad.count { it.isLetter() } < 3) {
+            errorGimnasio = "Ingresa una ciudad válida"
+            return
+        }
+        if (lat == null || lat !in -90.0..90.0 || lon == null || lon !in -180.0..180.0) {
+            errorGimnasio = "Coordenadas inválidas; presiona 'Auto-ubicar'"
+            return
+        }
+
+        errorGimnasio = null
+        focusManager.clearFocus()
+        scope.launch {
+            creandoGimnasio = true
+            try {
+                val resp = RetrofitClient.apiService.crearGimnasio(
+                    GimnasioRequestDto(
+                        nombre = nombre,
+                        direccion = direccion,
+                        ciudad = ciudad,
+                        latitud = lat,
+                        longitud = lon
+                    )
+                )
+                if (resp.isSuccessful && resp.body()?.exito == true) {
+                    Toast.makeText(
+                        context,
+                        resp.body()?.mensaje?.takeIf { it.isNotBlank() } ?: "Gimnasio \"$nombre\" registrado",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    nombreGimnasioInput = ""
+                    direccionGimnasioInput = ""
+                } else {
+                    errorGimnasio = resp.body()?.mensaje?.takeIf { it.isNotBlank() }
+                        ?: "No se pudo registrar (${resp.code()})"
+                }
+            } catch (e: Exception) {
+                errorGimnasio = "Error de conexión: ${e.message}"
+            } finally {
+                creandoGimnasio = false
+            }
+        }
+    }
+
     fun cargarDatosAdmin() {
         scope.launch {
             cargando = true
@@ -181,6 +337,8 @@ fun AdminScreen(
                 apartadosActivos = if (respApartados.isSuccessful && respApartados.body()?.exito == true) {
                     respApartados.body()?.datos ?: emptyList()
                 } else emptyList()
+
+                cargarReporteHoy()
             } catch (e: Exception) {
                 Log.e("AdminScreen", "Error de red: ${e.message}")
                 productos = emptyList()
@@ -446,10 +604,13 @@ fun AdminScreen(
 
         Spacer(modifier = Modifier.height(20.dp))
 
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Tienda", "Membresías", "Usuarios").forEachIndexed { index, titulo ->
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("Tienda", "Membresías", "Usuarios", "Reportes").forEachIndexed { index, titulo ->
                 Button(
-                    onClick = { pestanaAdmin = index },
+                    onClick = {
+                        pestanaAdmin = index
+                        if (index == 3) cargarReporteHoy()
+                    },
                     modifier = Modifier.weight(1f).height(36.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (pestanaAdmin == index) naranjaFitPass else fondoCard,
@@ -457,7 +618,7 @@ fun AdminScreen(
                     ),
                     shape = RoundedCornerShape(8.dp),
                     contentPadding = PaddingValues(0.dp)
-                ) { Text(titulo, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                ) { Text(titulo, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
             }
         }
 
@@ -810,6 +971,273 @@ fun AdminScreen(
                             modifier = Modifier.fillMaxWidth().height(40.dp),
                             shape = RoundedCornerShape(8.dp)
                         ) { Text(if (asignandoAdmin) "Asignando..." else "Otorgar Permisos de Admin", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                    }
+                }
+            }
+
+            3 -> {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = fondoCard),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Reporte Diario de Pases",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFFF9800)
+                                )
+                                Text(
+                                    text = reporteHoy?.fechaReporte?.let { "Fecha: $it" } ?: "Asistencias y aforo de hoy",
+                                    fontSize = 11.sp,
+                                    color = textoSecundario
+                                )
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = gimnasioReporteIdInput,
+                                    onValueChange = { gimnasioReporteIdInput = it.filter { c -> c.isDigit() }.take(4) },
+                                    label = { Text("Gym ID", fontSize = 10.sp) },
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Number,
+                                        imeAction = ImeAction.Search
+                                    ),
+                                    keyboardActions = KeyboardActions(onSearch = { cargarReporteHoy() }),
+                                    singleLine = true,
+                                    modifier = Modifier.width(82.dp),
+                                    colors = campoOscuroColors()
+                                )
+                                Button(
+                                    onClick = { cargarReporteHoy() },
+                                    enabled = !cargandoReporte,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = naranjaFitPass,
+                                        contentColor = Color.White
+                                    ),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.height(36.dp)
+                                ) {
+                                    Text(if (cargandoReporte) "..." else "Ver", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        if (cargandoReporte) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(color = naranjaFitPass, modifier = Modifier.size(24.dp))
+                            }
+                        } else {
+                            val rep = reporteHoy
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Card(
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = CardDefaults.cardColors(containerColor = fondoSubCard),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp)) {
+                                        Text("Check-ins Hoy", fontSize = 11.sp, color = textoSecundario)
+                                        Text(
+                                            text = "${rep?.totalCheckInsHoy ?: 0}",
+                                            fontSize = 20.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                                Card(
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = CardDefaults.cardColors(containerColor = fondoSubCard),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp)) {
+                                        Text("Dentro Ahora", fontSize = 11.sp, color = textoSecundario)
+                                        Text(
+                                            text = "${rep?.personasEntrenandoAhora ?: 0}",
+                                            fontSize = 20.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF81C784)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            Text(
+                                text = "Desglose: Visita ${rep?.desgloseVisita ?: 0} • Semanal ${rep?.desgloseSemanal ?: 0} • Mensual ${rep?.desgloseMensual ?: 0} • Anual ${rep?.desgloseAnual ?: 0}",
+                                fontSize = 11.sp,
+                                color = textoSecundario
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = fondoCard),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            text = "Registrar Gimnasio",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFFF9800)
+                        )
+                        Text(
+                            text = "Agrega una sucursal y obtén sus coordenadas automáticamente:",
+                            fontSize = 12.sp,
+                            color = textoSecundario
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        OutlinedTextField(
+                            value = nombreGimnasioInput,
+                            onValueChange = {
+                                nombreGimnasioInput = filtrarNombreGimnasio(it).take(50)
+                                errorGimnasio = null
+                            },
+                            label = { Text("Nombre del gimnasio", fontSize = 12.sp) },
+                            placeholder = { Text("Ej. FitPass Centro", color = Color(0xFF6E6E73), fontSize = 12.sp) },
+                            singleLine = true,
+                            enabled = !creandoGimnasio && !buscandoUbicacionGym,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = campoOscuroColors()
+                        )
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        OutlinedTextField(
+                            value = direccionGimnasioInput,
+                            onValueChange = {
+                                direccionGimnasioInput = filtrarDireccionGimnasio(it).take(80)
+                                errorGimnasio = null
+                            },
+                            label = { Text("Dirección", fontSize = 12.sp) },
+                            placeholder = { Text("Ej. Av. Central Norte #120", color = Color(0xFF6E6E73), fontSize = 12.sp) },
+                            singleLine = true,
+                            enabled = !creandoGimnasio && !buscandoUbicacionGym,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = campoOscuroColors()
+                        )
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = ciudadGimnasioInput,
+                                onValueChange = {
+                                    ciudadGimnasioInput = filtrarCiudadGimnasio(it).take(40)
+                                    errorGimnasio = null
+                                },
+                                label = { Text("Ciudad", fontSize = 12.sp) },
+                                singleLine = true,
+                                enabled = !creandoGimnasio && !buscandoUbicacionGym,
+                                modifier = Modifier.weight(1f),
+                                colors = campoOscuroColors()
+                            )
+
+                            Button(
+                                onClick = { buscarCoordenadasGimnasio() },
+                                enabled = !creandoGimnasio && !buscandoUbicacionGym,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF333333),
+                                    contentColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Text(
+                                    text = if (buscandoUbicacionGym) "Ubicando..." else "Auto-ubicar",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = latitudGimnasioInput,
+                                onValueChange = {
+                                    latitudGimnasioInput = filtrarCoordenadaDecimal(it).take(14)
+                                    errorGimnasio = null
+                                },
+                                label = { Text("Latitud", fontSize = 12.sp) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                enabled = !creandoGimnasio && !buscandoUbicacionGym,
+                                modifier = Modifier.weight(1f),
+                                colors = campoOscuroColors()
+                            )
+                            OutlinedTextField(
+                                value = longitudGimnasioInput,
+                                onValueChange = {
+                                    longitudGimnasioInput = filtrarCoordenadaDecimal(it).take(14)
+                                    errorGimnasio = null
+                                },
+                                label = { Text("Longitud", fontSize = 12.sp) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                enabled = !creandoGimnasio && !buscandoUbicacionGym,
+                                modifier = Modifier.weight(1f),
+                                colors = campoOscuroColors()
+                            )
+                        }
+
+                        if (errorGimnasio != null) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(errorGimnasio!!, color = rojoError, fontSize = 11.sp)
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Button(
+                            onClick = { registrarGimnasioNuevo() },
+                            enabled = !creandoGimnasio && !buscandoUbicacionGym,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = naranjaFitPass,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier.fillMaxWidth().height(40.dp),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = if (creandoGimnasio) "Registrando gimnasio..." else "Guardar Gimnasio",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }

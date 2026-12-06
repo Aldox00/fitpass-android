@@ -55,6 +55,26 @@ data class EstadoQrDto(
     val minutosRestantes: Long? = null
 )
 
+data class ReporteDiarioGimnasioDto(
+    val gimnasioId: Long? = null,
+    val fechaReporte: String? = null,
+    val totalCheckInsHoy: Int? = null,
+    val personasEntrenandoAhora: Int? = null,
+    val desgloseVisita: Int? = null,
+    val desgloseSemanal: Int? = null,
+    val desgloseMensual: Int? = null,
+    val desgloseAnual: Int? = null
+)
+
+data class PaseHistorialDto(
+    val id: Long? = null,
+    val gimnasio: GimnasioDto? = null,
+    val membresia: MembresiaDto? = null,
+    val fechaCheckIn: String? = null,
+    val fechaCheckOut: String? = null,
+    val estado: String? = null
+)
+
 data class MembresiaDto(
     val id: Long,
     val tipoPase: String,
@@ -145,6 +165,11 @@ interface FitPassApiService {
         @Body body: Map<String, String>
     ): Response<ApiResponseDto<Void>>
 
+    @POST("api/auth/verify-code")
+    suspend fun verificarCodigo(
+        @Body body: Map<String, String>
+    ): Response<ApiResponseDto<Void>>
+
     @POST("api/auth/reset-password")
     suspend fun restablecerPassword(
         @Body body: Map<String, String>
@@ -155,20 +180,30 @@ interface FitPassApiService {
         @Body request: CheckInRequestDto
     ): Response<ApiResponseDto<Any>>
 
-    @POST("api/v1/pases/checkout/{usuarioId}")
-    suspend fun registrarCheckOut(
-        @Path("usuarioId") usuarioId: Long
-    ): Response<ApiResponseDto<Any>>
-
     @GET("api/v1/pases/estado-qr/{usuarioId}")
     suspend fun obtenerEstadoQr(
         @Path("usuarioId") usuarioId: Long
     ): Response<ApiResponseDto<EstadoQrDto>>
 
+    @GET("api/v1/pases/gimnasio/{gimnasioId}/reporte-hoy")
+    suspend fun obtenerReporteDiarioGimnasio(
+        @Path("gimnasioId") gimnasioId: Long
+    ): Response<ApiResponseDto<ReporteDiarioGimnasioDto>>
+
+    @GET("api/v1/pases/usuario/{usuarioId}")
+    suspend fun obtenerHistorialPasesUsuario(
+        @Path("usuarioId") usuarioId: Long
+    ): Response<ApiResponseDto<List<PaseHistorialDto>>>
+
     @GET("api/v1/membresias/usuario/{usuarioId}")
     suspend fun obtenerMembresiaUsuario(
         @Path("usuarioId") usuarioId: Long
     ): Response<ApiResponseDto<MembresiaDto>>
+
+    @GET("api/v1/membresias/usuario/{usuarioId}/historial")
+    suspend fun obtenerHistorialMembresias(
+        @Path("usuarioId") usuarioId: Long
+    ): Response<ApiResponseDto<List<MembresiaDto>>>
 
     @GET("api/v1/productos")
     suspend fun obtenerProductos(): Response<okhttp3.ResponseBody>

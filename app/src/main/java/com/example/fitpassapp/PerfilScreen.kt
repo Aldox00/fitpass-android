@@ -1,6 +1,7 @@
 package com.example.fitpassapp
 
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -17,12 +18,52 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 data class PlanOpcion(
     val codigo: String,
     val nombre: String,
     val precio: String
 )
+
+private fun formatearCostoPerfil(monto: Double): String =
+    if (monto % 1.0 == 0.0) "$${monto.toInt()}" else "$${String.format(Locale.US, "%.2f", monto)}"
+
+private fun esFechaVencida(fechaFinTexto: String?): Boolean {
+    if (fechaFinTexto.isNullOrBlank()) return false
+    return try {
+        val formato = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            isLenient = false
+        }
+        val fechaFin = formato.parse(fechaFinTexto.trim()) ?: return false
+        val hoyStr = formato.format(Date())
+        val hoyInicioDia = formato.parse(hoyStr) ?: return false
+        fechaFin.before(hoyInicioDia)
+    } catch (_: Exception) {
+        false
+    }
+}
+
+private fun resolverEstadoMembresia(m: MembresiaDto): Pair<String, Color> {
+    val estaVencida = esFechaVencida(m.fechaFin)
+    val estaVigentePagada = m.activa &&
+            m.estadoPago.equals("PAGADO", ignoreCase = true) &&
+            !estaVencida
+
+    return when {
+        estaVigentePagada -> "ACTIVA" to Color(0xFF4CAF50)
+        estaVencida -> "VENCIDA" to Color(0xFFF44336)
+        else -> "PENDIENTE" to Color(0xFFFF9800)
+    }
+}
+
+private fun formatearFechaHoraPase(isoTexto: String?): String {
+    if (isoTexto.isNullOrBlank()) return "--"
+    val limpio = isoTexto.trim().replace("T", " ")
+    return if (limpio.length >= 16) limpio.substring(0, 16) else limpio
+}
 
 @Composable
 fun PerfilScreen(
@@ -34,6 +75,8 @@ fun PerfilScreen(
     val scope = rememberCoroutineScope()
 
     var membresia by remember { mutableStateOf<MembresiaDto?>(null) }
+    var historial by remember { mutableStateOf<List<MembresiaDto>>(emptyList()) }
+    var historialPases by remember { mutableStateOf<List<PaseHistorialDto>>(emptyList()) }
     var cargando by remember { mutableStateOf(true) }
     var procesandoRenovacion by remember { mutableStateOf(false) }
     var mensajeError by remember { mutableStateOf<String?>(null) }
@@ -57,7 +100,17 @@ fun PerfilScreen(
                 } else {
                     mensajeError = response.body()?.mensaje ?: "Sin membresía activa"
                 }
-            } catch (e: Exception) {
+
+                val histResponse = RetrofitClient.apiService.obtenerHistorialMembresias(usuarioId)
+                if (histResponse.isSuccessful && histResponse.body()?.exito == true) {
+                    historial = histResponse.body()?.datos ?: emptyList()
+                }
+
+                val pasesResponse = RetrofitClient.apiService.obtenerHistorialPasesUsuario(usuarioId)
+                if (pasesResponse.isSuccessful && pasesResponse.body()?.exito == true) {
+                    historialPases = pasesResponse.body()?.datos ?: emptyList()
+                }
+            } catch (_: Exception) {
                 mensajeError = "Error de conexión con Backend"
             } finally {
                 cargando = false
@@ -77,7 +130,24 @@ fun PerfilScreen(
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End
+        ) {
+            TextButton(
+                onClick = { if (!cargando) cargarMembresia() },
+                enabled = !cargando
+            ) {
+                Text(
+                    text = if (cargando) "Actualizando..." else "Actualizar",
+                    color = Color(0xFFFF5722),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
 
         Surface(
             modifier = Modifier.size(90.dp),
@@ -135,6 +205,8 @@ fun PerfilScreen(
                 } else {
                     val m = membresia
                     if (m != null) {
+                        val (etiquetaEstado, colorEstado) = resolverEstadoMembresia(m)
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -147,11 +219,11 @@ fun PerfilScreen(
                                 color = Color.White
                             )
                             Surface(
-                                color = if (m.activa && m.estadoPago == "PAGADO") Color(0xFF4CAF50) else Color(0xFFFF9800),
+                                color = colorEstado,
                                 shape = RoundedCornerShape(50)
                             ) {
                                 Text(
-                                    text = if (m.activa && m.estadoPago == "PAGADO") "ACTIVA" else "PENDIENTE",
+                                    text = etiquetaEstado,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                                     color = Color.White,
                                     fontSize = 11.sp,
@@ -179,7 +251,12 @@ fun PerfilScreen(
                             }
                             Column {
                                 Text("Costo", fontSize = 12.sp, color = Color.Gray)
-                                Text("$${m.precio}", fontSize = 14.sp, color = Color(0xFFFF9800), fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = formatearCostoPerfil(m.precio),
+                                    fontSize = 14.sp,
+                                    color = Color(0xFFFF9800),
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
                     } else {
@@ -188,6 +265,159 @@ fun PerfilScreen(
                             color = Color.Red,
                             fontSize = 14.sp
                         )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        Text(
+            text = "HISTORIAL DE MEMBRESÍAS",
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFFFF5722),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        if (!cargando && historial.isEmpty()) {
+            Text(
+                text = "Aún no tienes historial de membresías",
+                color = Color.Gray,
+                fontSize = 13.sp,
+                modifier = Modifier.fillMaxWidth()
+            )
+        } else {
+            historial.forEach { item ->
+                val (textoBadge, colorBadge) = resolverEstadoMembresia(item)
+
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 5.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1E1E))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "PLAN ${item.tipoPase}",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp
+                            )
+                            Text(
+                                text = "${item.fechaInicio} → ${item.fechaFin}",
+                                color = Color.Gray,
+                                fontSize = 12.sp
+                            )
+                        }
+
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = formatearCostoPerfil(item.precio),
+                                color = Color(0xFFFF9800),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Surface(
+                                color = colorBadge,
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Text(
+                                    text = textoBadge,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        Text(
+            text = "HISTORIAL DE VISITAS",
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFFFF5722),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        if (!cargando && historialPases.isEmpty()) {
+            Text(
+                text = "Aún no tienes visitas registradas",
+                color = Color.Gray,
+                fontSize = 13.sp,
+                modifier = Modifier.fillMaxWidth()
+            )
+        } else {
+            historialPases.forEach { pase ->
+                val enCurso = pase.fechaCheckOut.isNullOrBlank()
+                val nombreGym = pase.gimnasio?.nombre ?: "Gimnasio FitPass"
+                val entradaFmt = formatearFechaHoraPase(pase.fechaCheckIn)
+                val salidaFmt = if (enCurso) "En curso" else formatearFechaHoraPase(pase.fechaCheckOut)
+
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 5.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1E1E))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = nombreGym,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            )
+                            Text(
+                                text = "Entrada: $entradaFmt",
+                                color = Color.Gray,
+                                fontSize = 12.sp
+                            )
+                            Text(
+                                text = "Salida: $salidaFmt",
+                                color = if (enCurso) Color(0xFF81C784) else Color.Gray,
+                                fontSize = 12.sp
+                            )
+                        }
+
+                        Surface(
+                            color = if (enCurso) Color(0xFF4CAF50) else Color(0xFF424242),
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Text(
+                                text = if (enCurso) "DENTRO" else (pase.estado ?: "FINALIZADO"),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }
@@ -222,10 +452,12 @@ fun PerfilScreen(
                 .height(50.dp),
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFF44336)),
-            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF44336))
+            border = BorderStroke(1.dp, Color(0xFFF44336))
         ) {
             Text("CERRAR SESIÓN", fontWeight = FontWeight.Bold, fontSize = 14.sp)
         }
+
+        Spacer(modifier = Modifier.height(32.dp))
     }
 
     if (mostrarDialogoPlanes) {
@@ -243,7 +475,7 @@ fun PerfilScreen(
             text = {
                 Column {
                     Text(
-                        text = "Elige el tipo de membresía que deseas activar:",
+                        text = "Elige el tipo de membresía que deseas solicitar:",
                         color = Color.Gray,
                         fontSize = 13.sp
                     )
@@ -260,17 +492,22 @@ fun PerfilScreen(
                                             usuarioId = usuarioId,
                                             tipoPase = plan.codigo
                                         )
-                                        if (response.isSuccessful && response.body()?.exito == true) {
+                                        val cuerpo = response.body()
+                                        if (response.isSuccessful && cuerpo?.exito == true) {
                                             Toast.makeText(
                                                 context,
-                                                "¡Plan ${plan.codigo} solicitado! Paga en recepción.",
+                                                cuerpo.mensaje.ifBlank { "¡Plan ${plan.codigo} solicitado! Paga en recepción." },
                                                 Toast.LENGTH_LONG
                                             ).show()
                                             cargarMembresia()
                                         } else {
-                                            Toast.makeText(context, "Error al renovar plan", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(
+                                                context,
+                                                cuerpo?.mensaje ?: "Error al renovar plan (${response.code()})",
+                                                Toast.LENGTH_LONG
+                                            ).show()
                                         }
-                                    } catch (e: Exception) {
+                                    } catch (_: Exception) {
                                         Toast.makeText(context, "Error de red", Toast.LENGTH_SHORT).show()
                                     } finally {
                                         procesandoRenovacion = false

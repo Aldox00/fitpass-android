@@ -96,7 +96,7 @@ fun LoginScreen(onLoginExitoso: (UsuarioResponseDto) -> Unit) {
 
     var esModoRegistro by remember { mutableStateOf(false) }
     var esModoRecuperacion by remember { mutableStateOf(false) }
-    var pasoRecuperacion by remember { mutableStateOf(1) } // 1: Pedir correo, 2: Ingresar código y nueva pass
+    var pasoRecuperacion by remember { mutableStateOf(1) } // 1: Correo, 2: Solo código OTP, 3: Nueva contraseña
 
     var nombre by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
@@ -162,7 +162,11 @@ fun LoginScreen(onLoginExitoso: (UsuarioResponseDto) -> Unit) {
         )
         Text(
             text = when {
-                esModoRecuperacion -> if (pasoRecuperacion == 1) "Recuperar Contraseña" else "Nuevo Código y Password"
+                esModoRecuperacion -> when (pasoRecuperacion) {
+                    1 -> "Recuperar Contraseña"
+                    2 -> "Verifica tu Código"
+                    else -> "Nueva Contraseña"
+                }
                 esModoRegistro -> "Crea tu cuenta de Usuario"
                 else -> "Acceso a Gimnasios"
             },
@@ -173,143 +177,217 @@ fun LoginScreen(onLoginExitoso: (UsuarioResponseDto) -> Unit) {
         Spacer(modifier = Modifier.height(28.dp))
 
         if (esModoRecuperacion) {
-            if (pasoRecuperacion == 1) {
-                OutlinedTextField(
-                    value = email,
-                    onValueChange = { input ->
-                        val filtrado = input.filter { char ->
-                            char.isLetterOrDigit() || char == '@' || char == '.'
-                        }
-                        if (filtrado.length <= 80) email = filtrado
-                    },
-                    label = { Text("Ingresa tu correo registrado", color = Color.Gray) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedBorderColor = Color(0xFFFF5722),
-                        unfocusedBorderColor = Color(0xFF2C2C2C)
-                    )
-                )
-
-                Spacer(modifier = Modifier.height(24.dp))
-
-                if (cargando) {
-                    CircularProgressIndicator(color = Color(0xFFFF5722))
-                } else {
-                    Button(
-                        onClick = {
-                            val mailClean = email.trim()
-                            if (mailClean.isBlank() || !esEmailValido(mailClean)) {
-                                Toast.makeText(context, "⚠️ Ingresa un correo válido", Toast.LENGTH_SHORT).show()
-                                return@Button
+            when (pasoRecuperacion) {
+                1 -> {
+                    OutlinedTextField(
+                        value = email,
+                        onValueChange = { input ->
+                            val filtrado = input.filter { char ->
+                                char.isLetterOrDigit() || char == '@' || char == '.'
                             }
-                            scope.launch {
-                                cargando = true
-                                try {
-                                    val res = RetrofitClient.apiService.solicitarRecuperacion(mapOf("email" to mailClean))
-                                    if (res.isSuccessful) {
-                                        Toast.makeText(context, "¡Código enviado a tu correo!", Toast.LENGTH_LONG).show()
-                                        pasoRecuperacion = 2
-                                    } else {
-                                        Toast.makeText(context, "El correo no está registrado", Toast.LENGTH_LONG).show()
-                                    }
-                                } catch (_: Exception) {
-                                    Toast.makeText(context, "Error de conexión", Toast.LENGTH_SHORT).show()
-                                } finally {
-                                    cargando = false
-                                }
-                            }
+                            if (filtrado.length <= 80) email = filtrado
                         },
-                        modifier = Modifier.fillMaxWidth().height(50.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF5722)),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text("ENVIAR CÓDIGO", fontWeight = FontWeight.Bold)
+                        label = { Text("Ingresa tu correo registrado", color = Color.Gray) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedBorderColor = Color(0xFFFF5722),
+                            unfocusedBorderColor = Color(0xFF2C2C2C)
+                        )
+                    )
+
+                    Spacer(modifier = Modifier.height(24.dp))
+
+                    if (cargando) {
+                        CircularProgressIndicator(color = Color(0xFFFF5722))
+                    } else {
+                        Button(
+                            onClick = {
+                                val mailClean = email.trim()
+                                if (mailClean.isBlank() || !esEmailValido(mailClean)) {
+                                    Toast.makeText(context, "⚠️ Ingresa un correo válido", Toast.LENGTH_SHORT).show()
+                                    return@Button
+                                }
+                                scope.launch {
+                                    cargando = true
+                                    try {
+                                        val res = RetrofitClient.apiService.solicitarRecuperacion(mapOf("email" to mailClean))
+                                        if (res.isSuccessful) {
+                                            codigoOtp = ""
+                                            nuevaPassword = ""
+                                            Toast.makeText(context, "¡Código enviado a tu correo!", Toast.LENGTH_LONG).show()
+                                            pasoRecuperacion = 2
+                                        } else {
+                                            Toast.makeText(context, "El correo no está registrado", Toast.LENGTH_LONG).show()
+                                        }
+                                    } catch (_: Exception) {
+                                        Toast.makeText(context, "Error de conexión", Toast.LENGTH_SHORT).show()
+                                    } finally {
+                                        cargando = false
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().height(50.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF5722)),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("ENVIAR CÓDIGO", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
-            } else {
-                OutlinedTextField(
-                    value = codigoOtp,
-                    onValueChange = { input ->
-                        val filtrado = input.filter { it.isDigit() }
-                        if (filtrado.length <= 6) codigoOtp = filtrado
-                    },
-                    label = { Text("Código de 6 dígitos (Solo números)", color = Color.Gray) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedBorderColor = Color(0xFFFF5722),
-                        unfocusedBorderColor = Color(0xFF2C2C2C)
+
+                2 -> {
+                    Text(
+                        text = "Revisa tu correo (${email.trim()}) e ingresa el código de 6 dígitos para continuar.",
+                        color = Color.Gray,
+                        fontSize = 13.sp,
+                        modifier = Modifier.fillMaxWidth()
                     )
-                )
 
-                Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
 
-                OutlinedTextField(
-                    value = nuevaPassword,
-                    onValueChange = { input ->
-                        if (input.length <= 20) nuevaPassword = input
-                    },
-                    label = { Text("Nueva contraseña (6 - 20 caracteres)", color = Color.Gray) },
-                    singleLine = true,
-                    visualTransformation = if (nuevaPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        IconButton(onClick = { nuevaPasswordVisible = !nuevaPasswordVisible }) {
-                            IconoPestanitaOjo(visible = nuevaPasswordVisible)
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedBorderColor = Color(0xFFFF5722),
-                        unfocusedBorderColor = Color(0xFF2C2C2C)
+                    OutlinedTextField(
+                        value = codigoOtp,
+                        onValueChange = { input ->
+                            val filtrado = input.filter { it.isDigit() }
+                            if (filtrado.length <= 6) codigoOtp = filtrado
+                        },
+                        label = { Text("Código de 6 dígitos (Solo números)", color = Color.Gray) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedBorderColor = Color(0xFFFF5722),
+                            unfocusedBorderColor = Color(0xFF2C2C2C)
+                        )
                     )
-                )
 
-                Spacer(modifier = Modifier.height(24.dp))
+                    Spacer(modifier = Modifier.height(24.dp))
 
-                if (cargando) {
-                    CircularProgressIndicator(color = Color(0xFFFF5722))
-                } else {
-                    Button(
-                        onClick = {
-                            if (codigoOtp.length < 6 || nuevaPassword.trim().length < 6) {
-                                Toast.makeText(context, "⚠️ El código debe ser de 6 dígitos y la pass mín. de 6", Toast.LENGTH_LONG).show()
-                                return@Button
-                            }
-                            scope.launch {
-                                cargando = true
-                                try {
-                                    val res = RetrofitClient.apiService.restablecerPassword(
-                                        mapOf("email" to email.trim(), "codigo" to codigoOtp.trim(), "nuevaPassword" to nuevaPassword.trim())
-                                    )
-                                    if (res.isSuccessful) {
-                                        Toast.makeText(context, "¡Contraseña actualizada con éxito!", Toast.LENGTH_LONG).show()
-                                        esModoRecuperacion = false
-                                        pasoRecuperacion = 1
-                                        password = ""
-                                        codigoOtp = ""
-                                        nuevaPassword = ""
-                                    } else {
-                                        Toast.makeText(context, "Código incorrecto o expirado", Toast.LENGTH_LONG).show()
-                                    }
-                                } catch (_: Exception) {
-                                    Toast.makeText(context, "Error de conexión", Toast.LENGTH_SHORT).show()
-                                } finally {
-                                    cargando = false
+                    if (cargando) {
+                        CircularProgressIndicator(color = Color(0xFFFF5722))
+                    } else {
+                        Button(
+                            onClick = {
+                                if (codigoOtp.length < 6) {
+                                    Toast.makeText(context, "⚠️ Ingresa el código completo de 6 dígitos", Toast.LENGTH_LONG).show()
+                                    return@Button
                                 }
+                                scope.launch {
+                                    cargando = true
+                                    try {
+                                        val res = RetrofitClient.apiService.verificarCodigo(
+                                            mapOf("email" to email.trim(), "codigo" to codigoOtp.trim())
+                                        )
+                                        if (res.isSuccessful && res.body()?.exito == true) {
+                                            Toast.makeText(context, "Código verificado. Ahora define tu nueva contraseña", Toast.LENGTH_SHORT).show()
+                                            pasoRecuperacion = 3
+                                        } else {
+                                            Toast.makeText(
+                                                context,
+                                                res.body()?.mensaje ?: "Código incorrecto o expirado",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        }
+                                    } catch (_: Exception) {
+                                        Toast.makeText(context, "Error de conexión", Toast.LENGTH_SHORT).show()
+                                    } finally {
+                                        cargando = false
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().height(50.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF5722)),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("VERIFICAR CÓDIGO", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                else -> {
+                    Text(
+                        text = "Código verificado para ${email.trim()}. Escribe tu nueva contraseña:",
+                        color = Color.Gray,
+                        fontSize = 13.sp,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    OutlinedTextField(
+                        value = nuevaPassword,
+                        onValueChange = { input ->
+                            if (input.length <= 20) nuevaPassword = input
+                        },
+                        label = { Text("Nueva contraseña (6 - 20 caracteres)", color = Color.Gray) },
+                        singleLine = true,
+                        visualTransformation = if (nuevaPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { nuevaPasswordVisible = !nuevaPasswordVisible }) {
+                                IconoPestanitaOjo(visible = nuevaPasswordVisible)
                             }
                         },
-                        modifier = Modifier.fillMaxWidth().height(50.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF5722)),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text("CAMBIAR CONTRASEÑA", fontWeight = FontWeight.Bold)
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedBorderColor = Color(0xFFFF5722),
+                            unfocusedBorderColor = Color(0xFF2C2C2C)
+                        )
+                    )
+
+                    Spacer(modifier = Modifier.height(24.dp))
+
+                    if (cargando) {
+                        CircularProgressIndicator(color = Color(0xFFFF5722))
+                    } else {
+                        Button(
+                            onClick = {
+                                if (nuevaPassword.trim().length < 6) {
+                                    Toast.makeText(context, "⚠️ La contraseña debe tener mín. 6 caracteres", Toast.LENGTH_LONG).show()
+                                    return@Button
+                                }
+                                scope.launch {
+                                    cargando = true
+                                    try {
+                                        val res = RetrofitClient.apiService.restablecerPassword(
+                                            mapOf(
+                                                "email" to email.trim(),
+                                                "codigo" to codigoOtp.trim(),
+                                                "nuevaPassword" to nuevaPassword.trim()
+                                            )
+                                        )
+                                        if (res.isSuccessful && res.body()?.exito == true) {
+                                            Toast.makeText(context, "¡Contraseña actualizada con éxito!", Toast.LENGTH_LONG).show()
+                                            esModoRecuperacion = false
+                                            pasoRecuperacion = 1
+                                            password = ""
+                                            codigoOtp = ""
+                                            nuevaPassword = ""
+                                        } else {
+                                            Toast.makeText(
+                                                context,
+                                                res.body()?.mensaje ?: "No se pudo actualizar la contraseña",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        }
+                                    } catch (_: Exception) {
+                                        Toast.makeText(context, "Error de conexión", Toast.LENGTH_SHORT).show()
+                                    } finally {
+                                        cargando = false
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().height(50.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF5722)),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("CAMBIAR CONTRASEÑA", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -324,6 +402,8 @@ fun LoginScreen(onLoginExitoso: (UsuarioResponseDto) -> Unit) {
                 modifier = Modifier.clickable {
                     esModoRecuperacion = false
                     pasoRecuperacion = 1
+                    codigoOtp = ""
+                    nuevaPassword = ""
                 }
             )
 

@@ -112,7 +112,6 @@ private fun formatearPuntoDetectado(
     busquedaOriginal: String?
 ): String {
     val limpio = displayName
-        ?.replace(Regex(",?\\s*Laredo Texas", RegexOption.IGNORE_CASE), "")
         ?.replace(Regex("\\s{2,}"), " ")
         ?.trim()
         .orEmpty()
@@ -301,6 +300,29 @@ fun GimnasiosScreen(
         }
     }
 
+    fun resolverDireccionDesdeCoordenadas(lat: Double, lon: Double) {
+        scope.launch {
+            try {
+                val resp = RetrofitClient.apiService.geocodificacionReversa(
+                    latitud = lat,
+                    longitud = lon
+                )
+                if (resp.isSuccessful && resp.body() != null) {
+                    val ubi = resp.body()!!
+                    ubicacionReferencia = UbicacionResponseDto(
+                        place_id = ubi.place_id,
+                        display_name = ubi.display_name ?: "Suchiapa, Chiapas, México",
+                        lat = ubi.lat ?: lat.toString(),
+                        lon = ubi.lon ?: lon.toString(),
+                        type = ubi.type ?: "reverse",
+                        importance = ubi.importance
+                    )
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     fun buscarGimnasiosCercaDeLugar() {
         val error = validarDireccionSuchiapa(direccionBuscar, minCaracteres = 3)
         if (error != null) {
@@ -395,6 +417,9 @@ fun GimnasiosScreen(
                     esRespaldoZona = matchLocal == null
                     soloCercanos = true
                     cargarGimnasios(forzarCercanos = true, refOverride = ubiFallback)
+                    if (matchLocal == null) {
+                        resolverDireccionDesdeCoordenadas(LAT_RESPALDO_SUCHIAPA, LON_RESPALDO_SUCHIAPA)
+                    }
                     Toast.makeText(
                         context,
                         "No se encontró \"$limpia\" exacto en el mapa; mostrando gimnasios cercanos en Suchiapa.",
