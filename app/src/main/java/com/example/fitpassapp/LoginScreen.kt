@@ -1,9 +1,6 @@
 package com.example.fitpassapp
 
-import android.accounts.AccountManager
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,6 +23,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
 import kotlinx.coroutines.launch
 
 @Composable
@@ -111,38 +110,6 @@ fun LoginScreen(onLoginExitoso: (UsuarioResponseDto) -> Unit) {
     fun esEmailValido(correo: String): Boolean {
         val emailRegex = "^[A-Za-z0-9.]+@[A-Za-z0-9.]+\\.[A-Za-z]{2,6}\$"
         return correo.matches(emailRegex.toRegex())
-    }
-
-    val googleAccountPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == android.app.Activity.RESULT_OK && result.data != null) {
-            val selectedEmail = result.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)
-            if (!selectedEmail.isNullOrBlank()) {
-                scope.launch {
-                    cargando = true
-                    try {
-                        val res = RetrofitClient.apiService.loginConGoogle(
-                            GoogleLoginRequestDto(idToken = selectedEmail)
-                        )
-                        if (res.isSuccessful && res.body()?.exito == true) {
-                            val usuario = res.body()?.datos
-                            if (usuario != null) {
-                                TokenManager.guardarToken(context, usuario.token)
-                                Toast.makeText(context, "Bienvenido $selectedEmail", Toast.LENGTH_SHORT).show()
-                                onLoginExitoso(usuario)
-                            }
-                        } else {
-                            Toast.makeText(context, "Error al autenticar en el servidor", Toast.LENGTH_SHORT).show()
-                        }
-                    } catch (_: Exception) {
-                        Toast.makeText(context, "Error de red con el backend", Toast.LENGTH_SHORT).show()
-                    } finally {
-                        cargando = false
-                    }
-                }
-            }
-        }
     }
 
     Column(
@@ -562,13 +529,51 @@ fun LoginScreen(onLoginExitoso: (UsuarioResponseDto) -> Unit) {
 
                 OutlinedButton(
                     onClick = {
-                        try {
-                            val intent = AccountManager.newChooseAccountIntent(
-                                null, null, arrayOf("com.google"), true, null, null, null, null
-                            )
-                            googleAccountPickerLauncher.launch(intent)
-                        } catch (e: Exception) {
-                            Toast.makeText(context, "No se pudo abrir el selector de cuentas", Toast.LENGTH_SHORT).show()
+                        if (!GoogleAuthConfig.estaConfigurado()) {
+                            Toast.makeText(
+                                context,
+                                "Falta configurar el ID de cliente de Google (GoogleAuthConfig)",
+                                Toast.LENGTH_LONG
+                            ).show()
+                            return@OutlinedButton
+                        }
+
+                        scope.launch {
+                            cargando = true
+                            try {
+                                val idToken = GoogleAuthHelper.obtenerIdToken(context)
+                                val res = RetrofitClient.apiService.loginConGoogle(
+                                    GoogleLoginRequestDto(idToken = idToken)
+                                )
+                                if (res.isSuccessful && res.body()?.exito == true) {
+                                    val usuario = res.body()?.datos
+                                    if (usuario != null) {
+                                        TokenManager.guardarToken(context, usuario.token)
+                                        Toast.makeText(context, "Bienvenido ${usuario.nombre}", Toast.LENGTH_SHORT).show()
+                                        onLoginExitoso(usuario)
+                                    } else {
+                                        Toast.makeText(context, "El servidor no devolvió los datos del usuario", Toast.LENGTH_LONG).show()
+                                    }
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        res.body()?.mensaje ?: "Google no pudo autenticar la cuenta (HTTP ${res.code()})",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            } catch (_: GetCredentialCancellationException) {
+                                // El usuario cerró el selector de cuentas: no es un error.
+                            } catch (_: NoCredentialException) {
+                                Toast.makeText(context, "No hay una cuenta de Google disponible en el dispositivo", Toast.LENGTH_LONG).show()
+                            } catch (e: Exception) {
+                                Toast.makeText(
+                                    context,
+                                    "No se pudo iniciar sesión con Google: ${e.message ?: "error desconocido"}",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            } finally {
+                                cargando = false
+                            }
                         }
                     },
                     modifier = Modifier.fillMaxWidth().height(50.dp),
