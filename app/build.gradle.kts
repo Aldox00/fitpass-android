@@ -3,6 +3,58 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val dotenvFile = rootProject.file(".env")
+val dotenvValues = mutableMapOf<String, String>()
+if (dotenvFile.exists()) {
+    dotenvFile.readLines().forEachIndexed { index, rawLine ->
+        val line = rawLine.trim()
+        if (line.isEmpty() || line.startsWith("#")) return@forEachIndexed
+
+        val separator = line.indexOf('=')
+        if (separator <= 0) {
+            throw GradleException(".env line ${index + 1} must use KEY=VALUE format")
+        }
+
+        val key = line.substring(0, separator).trim()
+        if (!key.matches(Regex("[A-Za-z_][A-Za-z0-9_]*"))) {
+            throw GradleException(".env line ${index + 1} has an invalid key")
+        }
+        val rawValue = line.substring(separator + 1).trim()
+        val value = if (
+            rawValue.length >= 2 &&
+            ((rawValue.startsWith('"') && rawValue.endsWith('"')) ||
+                (rawValue.startsWith('\'') && rawValue.endsWith('\'')))
+        ) {
+            rawValue.substring(1, rawValue.length - 1)
+        } else {
+            rawValue
+        }
+        if (dotenvValues.put(key, value) != null) {
+            throw GradleException(".env contains duplicate key: $key")
+        }
+    }
+}
+
+fun configValue(key: String, required: Boolean = true): String {
+    val value = System.getenv(key)?.takeIf { it.isNotBlank() }
+        ?: dotenvValues[key]?.takeIf { it.isNotBlank() }
+    if (value == null && required) {
+        throw GradleException("Missing $key; set an environment variable or copy .env.example to .env")
+    }
+    return value.orEmpty()
+}
+
+fun buildConfigString(value: String): String =
+    "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+
+val fitPassApiBaseUrl = configValue("FITPASS_API_BASE_URL").let {
+    if (it.endsWith("/")) it else "$it/"
+}
+val googleClientId = configValue("GOOGLE_CLIENT_ID", required = false)
+val qrCodeApiBaseUrl = configValue("QR_CODE_API_BASE_URL").let {
+    it.trimEnd('/') + "/"
+}
+
 base {
     archivesName.set("FitPass")
 }
@@ -21,6 +73,9 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "FITPASS_API_BASE_URL", buildConfigString(fitPassApiBaseUrl))
+        buildConfigField("String", "GOOGLE_CLIENT_ID", buildConfigString(googleClientId))
+        buildConfigField("String", "QR_CODE_API_BASE_URL", buildConfigString(qrCodeApiBaseUrl))
     }
 
     buildTypes {
@@ -37,6 +92,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

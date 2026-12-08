@@ -142,7 +142,7 @@ fun PaseScreen(
             Spacer(modifier = Modifier.height(20.dp))
 
             val qrCodificado = Uri.encode(codigoQr)
-            val qrCodeUrl = "https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=$qrCodificado"
+            val qrCodeUrl = "${BuildConfig.QR_CODE_API_BASE_URL}?size=250x250&data=$qrCodificado"
 
             Card(
                 shape = RoundedCornerShape(24.dp),

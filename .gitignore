@@ -13,3 +13,8 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Local environment variables
+.env
+.env.*
+!.env.example

@@ -367,7 +367,7 @@ private class AuthInterceptor : Interceptor {
 }
 
 object RetrofitClient {
-    private const val BASE_URL = "https://fitpass-api-production.up.railway.app/"
+    private val BASE_URL = BuildConfig.FITPASS_API_BASE_URL
 
     private val okHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()

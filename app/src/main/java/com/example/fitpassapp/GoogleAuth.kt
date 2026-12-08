@@ -16,8 +16,7 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
  * que el token venga emitido para ese cliente.
  */
 object GoogleAuthConfig {
-    const val WEB_CLIENT_ID = "412516648834-7501jetu2tomr301g3qv4dg0mc377t3n.apps.googleusercontent.com"
-
+    val WEB_CLIENT_ID: String = BuildConfig.GOOGLE_CLIENT_ID
     fun estaConfigurado(): Boolean {
         val id = WEB_CLIENT_ID.trim()
         return id.isNotEmpty() &&
